@@ -102,7 +102,28 @@ onRecordUpdateRequest((e) => {
   // ------------------------------------------------------------------
   // INTEGRIDADE: status / pro_id / scheduled_at / address
   // ------------------------------------------------------------------
-  const PROTECTED_STATUS_FIELDS = ['status', 'pro_id', 'scheduled_at', 'address']
+  const PROTECTED_STATUS_FIELDS = [
+    'status',
+    'pro_id',
+    'scheduled_at',
+    'address',
+    'customer_id',
+    'service_id',
+    'phone_unlocked_for_client',
+    'completed_at',
+    'started_at',
+    'clocked_in_at',
+    'accepted_at',
+    'hours',
+    'declined_by',
+    'completed_by',
+    'auto_completed',
+    'cancelled_by',
+    'cancelled_at',
+    'cancellation_reason',
+    'reopened',
+    'type',
+  ]
 
   // Detecta mudanças antes de restaurar — se nada mudou, não há o que fazer.
   const changedFields = []
@@ -162,6 +183,38 @@ onRecordUpdateRequest((e) => {
   if (changedFields.indexOf('scheduled_at') !== -1 && !isClient) {
     e.record.set('scheduled_at', original.get('scheduled_at'))
     restored.push('scheduled_at')
+  }
+
+  // Campos estruturais e de linha do tempo: nenhum fluxo HTTP legítimo os
+  // altera depois do create. customer_id (sequestro do job), service_id,
+  // phone_unlocked_for_client (fura a regra do telefone pago), completed_at/
+  // started_at/clocked_in_at/accepted_at/hours (forjam a janela de disputa e
+  // os crons), declined_by, completed_by, auto_completed, cancelled_*,
+  // reopened e type (converte emergência em agendado) voltam sempre.
+  const alwaysRestored = [
+    'customer_id',
+    'service_id',
+    'phone_unlocked_for_client',
+    'completed_at',
+    'started_at',
+    'clocked_in_at',
+    'accepted_at',
+    'hours',
+    'declined_by',
+    'completed_by',
+    'auto_completed',
+    'cancelled_by',
+    'cancelled_at',
+    'cancellation_reason',
+    'reopened',
+    'type',
+  ]
+  for (let i = 0; i < alwaysRestored.length; i++) {
+    const field = alwaysRestored[i]
+    if (changedFields.indexOf(field) !== -1) {
+      e.record.set(field, original.get(field))
+      restored.push(field)
+    }
   }
 
   // address: sempre restaurado para não-admin — nenhum fluxo legítimo de HTTP
