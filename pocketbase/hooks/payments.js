@@ -378,8 +378,15 @@ routerAdd('POST', '/backend/v1/payments/capture-split', (e) => {
     })
   }
 
-  // Enforce the guarantee window unless this is an admin override.
+  // Enforce the guarantee window. `force` is an ADMIN-ONLY override: a client
+  // never skips the guarantee window, whatever job it is.
   const isAdmin = auth.getString('role') === 'admin'
+  if (force && !isAdmin) {
+    return e.json(403, {
+      ok: false,
+      error: 'O parâmetro force é exclusivo do administrador.',
+    })
+  }
   const holdUntil = job.getString('payment_hold_until')
   if (!force && !isAdmin && holdUntil) {
     const holdTs = new Date(holdUntil).getTime()
@@ -636,6 +643,15 @@ routerAdd('POST', '/backend/v1/payments/dispute-payment', (e) => {
     return e.json(404, { ok: false, error: 'Serviço não encontrado.' })
   }
 
+  // Vínculo obrigatório: só o cliente do job (ou admin) abre disputa.
+  // Sem isso, qualquer conta congelava o repasse do serviço de terceiro.
+  if (auth.getString('role') !== 'admin' && job.getString('customer_id') !== auth.getString('id')) {
+    return e.json(403, {
+      ok: false,
+      error: 'Você não tem permissão para abrir disputa neste serviço.',
+    })
+  }
+
   const status = job.getString('payment_status')
   if (status === 'disputed') {
     return e.json(400, {
@@ -783,6 +799,14 @@ routerAdd('POST', '/backend/v1/payments/cancel-auth', (e) => {
     return e.json(400, {
       ok: false,
       error: 'Cancelamento não permitido no status atual: ' + status + '.',
+    })
+  }
+
+  // Vínculo obrigatório: só o cliente do job (ou admin) estorna o pagamento.
+  if (auth.getString('role') !== 'admin' && job.getString('customer_id') !== auth.getString('id')) {
+    return e.json(403, {
+      ok: false,
+      error: 'Você não tem permissão para cancelar o pagamento deste serviço.',
     })
   }
 
@@ -995,6 +1019,53 @@ routerAdd('POST', '/backend/v1/payments/webhook', (e) => {
     }
 
     const eventType = body.type || body.action || query.topic || 'payment'
+
+    // ------------------------------------------------------------------
+    // Item 7 — assinatura do Mercado Pago validada em MODO LOG.
+    // NÃO bloqueia nesta versão: apenas registra VALIDA / INVALIDA / AUSENTE.
+    // Vira bloqueio só depois de observar um pagamento real chegar com
+    // assinatura VÁLIDA — bloquear antes disso derrubaria o fluxo legítimo
+    // sem prova de que o algoritmo bate com o que o Mercado Pago assina.
+    // ------------------------------------------------------------------
+    try {
+      const whSecret = $os.getenv('MERCADOPAGO_WEBHOOK_SECRET') || ''
+      const whHeaders = e.requestInfo().headers || {}
+      let sigHeader = ''
+      let reqId = ''
+      for (const hk in whHeaders) {
+        const lk = String(hk).toLowerCase()
+        if (lk === 'x-signature') sigHeader = String(whHeaders[hk] || '')
+        if (lk === 'x-request-id') reqId = String(whHeaders[hk] || '')
+      }
+      if (!whSecret) {
+        console.log('[webhook][assinatura] segredo ausente — validação não executada')
+      } else if (!sigHeader) {
+        console.log('[webhook][assinatura] AUSENTE | payment=' + mpPaymentId + ' | modo=log')
+      } else {
+        let sigTs = ''
+        let sigV1 = ''
+        const sigParts = sigHeader.split(',')
+        for (let si = 0; si < sigParts.length; si++) {
+          const kv = sigParts[si].split('=')
+          const key = (kv[0] || '').trim()
+          if (key === 'ts') sigTs = (kv[1] || '').trim()
+          if (key === 'v1') sigV1 = (kv[1] || '').trim()
+        }
+        const manifest = 'id:' + mpPaymentId + ';request-id:' + reqId + ';ts:' + sigTs + ';'
+        const expected = $security.hs256(manifest, whSecret)
+        console.log(
+          '[webhook][assinatura] ' +
+            (expected === sigV1 ? 'VALIDA' : 'INVALIDA') +
+            ' | payment=' +
+            mpPaymentId +
+            ' | ts=' +
+            sigTs +
+            ' | modo=log(nao bloqueia)',
+        )
+      }
+    } catch (sigErr) {
+      console.log('[webhook][assinatura] erro ao validar (ignorado): ' + sigErr)
+    }
 
     // Se não for evento de pagamento ou não tiver ID, responder 200 rápido
     if (!mpPaymentId) {
