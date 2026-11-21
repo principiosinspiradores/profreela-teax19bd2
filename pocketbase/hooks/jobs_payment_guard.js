@@ -115,7 +115,6 @@ onRecordUpdateRequest((e) => {
     'clocked_in_at',
     'accepted_at',
     'hours',
-    'declined_by',
     'completed_by',
     'auto_completed',
     'cancelled_by',
@@ -189,8 +188,9 @@ onRecordUpdateRequest((e) => {
   // altera depois do create. customer_id (sequestro do job), service_id,
   // phone_unlocked_for_client (fura a regra do telefone pago), completed_at/
   // started_at/clocked_in_at/accepted_at/hours (forjam a janela de disputa e
-  // os crons), declined_by, completed_by, auto_completed, cancelled_*,
-  // reopened e type (converte emergência em agendado) voltam sempre.
+  // os crons), completed_by, auto_completed, cancelled_*, reopened e type
+  // (converte emergência em agendado) voltam sempre. `declined_by` NÃO entra:
+  // recusar oferta é escrita legítima do pro por HTTP (declineJob).
   const alwaysRestored = [
     'customer_id',
     'service_id',
@@ -200,7 +200,6 @@ onRecordUpdateRequest((e) => {
     'clocked_in_at',
     'accepted_at',
     'hours',
-    'declined_by',
     'completed_by',
     'auto_completed',
     'cancelled_by',
