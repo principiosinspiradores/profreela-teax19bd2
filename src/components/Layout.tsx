@@ -3,6 +3,7 @@ import { SidebarProvider, SidebarTrigger, SidebarInset } from '@/components/ui/s
 import { useAuth } from '@/hooks/use-auth'
 import { AppSidebar } from './AppSidebar'
 import { NotificationBell } from './NotificationBell'
+import { InstallAppButton } from './InstallAppButton'
 import { BrandLogo } from './BrandLogo'
 
 function PublicHeader() {
@@ -45,7 +46,8 @@ function AuthenticatedHeader() {
   return (
     <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center gap-2 border-b bg-background px-4 shadow-sm">
       <SidebarTrigger className="-ml-1" label="Menu" />
-      <div className="flex flex-1 items-center justify-end gap-1">
+      <div className="flex flex-1 items-center justify-end gap-2">
+        <InstallAppButton />
         <NotificationBell />
       </div>
     </header>

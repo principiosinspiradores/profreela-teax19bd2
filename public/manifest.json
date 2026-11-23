@@ -1,0 +1,38 @@
+{
+  "name": "ProFreela",
+  "short_name": "ProFreela",
+  "description": "Profissionais operacionais sob demanda para hotéis, empresas e residências.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0D4F5C",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Meus serviços",
+      "short_name": "Serviços",
+      "url": "/pro"
+    },
+    {
+      "name": "Solicitar profissional",
+      "short_name": "Solicitar",
+      "url": "/client/request"
+    }
+  ]
+}
