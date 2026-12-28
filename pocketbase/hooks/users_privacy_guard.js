@@ -1,79 +1,216 @@
-// Privacidade de `users` — sanitização por onRecordEnrich (nível HTTP).
+// Privacidade de `users` — mascaramento por hook de REQUISIÇÃO.
 //
-// BREACH corrigida: a listRule/viewRule de `users` permite a qualquer conta
-// logada listar usuários com role="pro" (necessário para descoberta de pros).
-// Com isso, cpf, phone, latitude e longitude de QUALQUER pro ficavam legíveis
-// por API — e também via expand (jobs → pro_id) — risco LGPD (cpf) e físico
-// (geolocalização possivelmente a casa do pro).
+// O QUE ESTAVA ERRADO (auditoria 28/12/2026, medido em produção e reproduzido
+// no PocketBase 0.36 real):
+//   1. O guard antigo usava `onRecordEnrich`. Nesta versão, dentro dele `e.auth`
+//      é undefined e `e.requestInfo()` LANÇA
+//      `TypeError: Not a function: [object Object]`. Era esse o erro que
+//      aparecia no log de produção a cada leitura de `users`.
+//   2. O `catch` só logava e a requisição seguia com o registro INTACTO:
+//      nenhum campo era mascarado, nunca, para ninguém.
+//   3. A listRule/viewRule liberavam `role = 'pro'` sem exigir login, então um
+//      GET sem token devolvia e-mail e telefone (a porta na REGRA é fechada
+//      pela migration 0061; este hook é a segunda camada, para os campos).
 //
-// COMO A CORREÇÃO FUNCIONA:
-//   onRecordEnrich roda em TODA serialização de registro (list, view, create,
-//   update e expand de outras coleções). Para um registro de pro cujo dono
-//   NÃO é o próprio auth e auth não é admin:
-//     - cpf, latitude, longitude: sempre removidos (valor zerado + hide);
-//     - phone: removido, EXCETO quando há vínculo de job entre o pro e o
-//       requisitante (cliente/pro de um MESMO serviço) — a tela de história
-//       do cliente exibe o telefone do pro do serviço (mascarado até a
-//       liberação, regra em src/lib/phone.ts).
+// COMO FUNCIONA AGORA (onde o auth EXISTE: hooks de requisição de `users`):
+//   - `onRecordsListRequest`  -> lista/busca de profissionais, painel admin;
+//   - `onRecordViewRequest`  -> leitura de um registro.
+//   Só escapa da máscara quem é admin/superusuário ou o DONO do registro
+//   (Configurações do pro). Terceiro recebe vazio em cpf, latitude, longitude
+//   e email; telefone só com vínculo de job. `name`, `avatar` e `rating_*`
+//   nunca são tocados — é o que o cliente vê no histórico e na busca.
 //
-//   O vínculo é consultado DIRETO por registro ($app.findRecordsByFilter),
-//   sem cache: requestInfo() do goja não aceita propriedades arbitrárias
-//   (tentar ri.__pf_linked_pros derruba toda requisição de users — erro de
-//   deploy da run anterior). A consulta é barata (customer_id/pro_id de jobs)
-//   e só roda quando o registro é de um pro terceiro.
+// ESCOPO CONHECIDO (medido, não é bug): o `expand` de uma relação
+// (`jobs -> pro_id`) é serializado pelo PocketBase sem passar por estes hooks.
+// Quem recebe esse expand já é parte do job (a viewRule de `jobs` só libera
+// cliente do job, pro do job e admin). Risco residual documentado no relatório.
 //
-// NÃO QUEBRA:
-//   - próprio perfil (auth.id === registro) — nunca sanitizado (o pro edita
-//     e vê tudo em Configurações);
-//   - admin — vê tudo em todas as telas;
-//   - telas que só usam name/rating_avg/avatar — esses campos permanecem;
-//   - escrita (update do próprio perfil) — hook só afeta serialização.
+// Hook types: onRecordsListRequest e onRecordViewRequest em `users`.
 
-onRecordEnrich((e) => {
+// ---------------------------------------------------------------------------
+// Lista (busca de profissionais, painel admin, etc.)
+// ---------------------------------------------------------------------------
+onRecordsListRequest((e) => {
   try {
-    const auth = e.requestInfo ? e.requestInfo().auth || null : null
-    if (!auth) return e.next()
-    if (auth.getString && auth.getString('role') === 'admin') return e.next()
+    const records = e.records || []
+    if (records.length === 0) {
+      e.next()
+      return
+    }
 
-    const rec = e.record
-    if (!rec) return e.next()
-    const recId = rec.getString('id')
-    const authId = auth.getString('id')
-    if (!recId || recId === authId) return e.next()
-    if (rec.getString('role') !== 'pro') return e.next()
-
-    // cpf e geolocalização: sempre removidos para terceiros não-admin.
-    rec.set('cpf', '')
-    rec.set('latitude', 0)
-    rec.set('longitude', 0)
-
-    // phone: mantido só se há vínculo de job entre requisitante e pro
-    // (consulta direta limitada a 1, sem cache — barato e à prova de erro).
-    let isLinked = false
+    let isSuperuser = false
     try {
-      const filter =
-        '(customer_id = "' +
-        recId +
-        '" && pro_id = "' +
-        authId +
-        '") || ' +
-        '(customer_id = "' +
-        authId +
-        '" && pro_id = "' +
-        recId +
-        '")'
-      const linked = $app.findRecordsByFilter('jobs', filter, '', 1, 0)
-      isLinked = linked.length > 0
+      if (typeof e.hasSuperuserAuth === 'function' && e.hasSuperuserAuth()) isSuperuser = true
     } catch (_) {
-      isLinked = false
-    }
-    if (!isLinked) {
-      rec.set('phone', '')
+      isSuperuser = false
     }
 
-    rec.hide(['cpf', 'latitude', 'longitude'])
+    let auth = null
+    try {
+      const info = e.requestInfo()
+      if (info && info.auth && typeof info.auth.getString === 'function') auth = info.auth
+    } catch (_) {
+      auth = null
+    }
+
+    let authId = ''
+    let authRole = ''
+    if (auth) {
+      try {
+        authId = auth.getString('id') || ''
+      } catch (_) {
+        authId = ''
+      }
+      try {
+        authRole = auth.getString('role') || ''
+      } catch (_) {
+        authRole = ''
+      }
+    }
+
+    if (isSuperuser || authRole === 'admin') {
+      e.next()
+      return
+    }
+
+    const wipe = function (rec, field, value) {
+      try {
+        rec.set(field, value)
+      } catch (_) {}
+    }
+
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i]
+      if (!rec || typeof rec.set !== 'function') continue
+      let recId = ''
+      try {
+        recId = rec.getString('id') || ''
+      } catch (_) {
+        recId = ''
+      }
+      // Dono do registro: vê o próprio perfil inteiro.
+      if (authId && recId && authId === recId) continue
+
+      wipe(rec, 'cpf', '')
+      wipe(rec, 'latitude', 0)
+      wipe(rec, 'longitude', 0)
+      wipe(rec, 'email', '')
+      wipe(rec, 'emailVisibility', false)
+      wipe(rec, 'phone', '')
+    }
   } catch (err) {
-    console.log('[users_privacy_guard] erro ao sanitizar:', err)
+    try {
+      console.log('[users_privacy_guard] erro na lista:', err)
+    } catch (_) {}
+  }
+  e.next()
+}, 'users')
+
+// ---------------------------------------------------------------------------
+// Leitura de um registro
+// ---------------------------------------------------------------------------
+onRecordViewRequest((e) => {
+  try {
+    const rec = e.record
+    if (!rec || typeof rec.set !== 'function') {
+      e.next()
+      return
+    }
+
+    let isSuperuser = false
+    try {
+      if (typeof e.hasSuperuserAuth === 'function' && e.hasSuperuserAuth()) isSuperuser = true
+    } catch (_) {
+      isSuperuser = false
+    }
+
+    let auth = null
+    try {
+      const info = e.requestInfo()
+      if (info && info.auth && typeof info.auth.getString === 'function') auth = info.auth
+    } catch (_) {
+      auth = null
+    }
+
+    let authId = ''
+    let authRole = ''
+    if (auth) {
+      try {
+        authId = auth.getString('id') || ''
+      } catch (_) {
+        authId = ''
+      }
+      try {
+        authRole = auth.getString('role') || ''
+      } catch (_) {
+        authRole = ''
+      }
+    }
+
+    if (isSuperuser || authRole === 'admin') {
+      e.next()
+      return
+    }
+
+    let recId = ''
+    let recRole = ''
+    try {
+      recId = rec.getString('id') || ''
+    } catch (_) {
+      recId = ''
+    }
+    try {
+      recRole = rec.getString('role') || ''
+    } catch (_) {
+      recRole = ''
+    }
+
+    // Dono do registro: Configurações do pro continua vendo tudo.
+    if (authId && recId && authId === recId) {
+      e.next()
+      return
+    }
+
+    const wipe = function (field, value) {
+      try {
+        rec.set(field, value)
+      } catch (_) {}
+    }
+
+    wipe('cpf', '')
+    wipe('latitude', 0)
+    wipe('longitude', 0)
+    wipe('email', '')
+    wipe('emailVisibility', false)
+
+    // Telefone só para quem tem vínculo de job com o profissional.
+    let keepPhone = false
+    if (authId && recId && recRole === 'pro') {
+      try {
+        const filter =
+          '(customer_id = "' +
+          recId +
+          '" && pro_id = "' +
+          authId +
+          '") || ' +
+          '(customer_id = "' +
+          authId +
+          '" && pro_id = "' +
+          recId +
+          '")'
+        const linked = $app.findRecordsByFilter('jobs', filter, '', 1, 0)
+        keepPhone = linked && linked.length > 0
+      } catch (_) {
+        keepPhone = false
+      }
+    }
+    if (!keepPhone) {
+      wipe('phone', '')
+    }
+  } catch (err) {
+    try {
+      console.log('[users_privacy_guard] erro na leitura:', err)
+    } catch (_) {}
   }
   e.next()
 }, 'users')

@@ -74,22 +74,74 @@ routerAdd('POST', '/backend/v1/payments/create-split', (e) => {
     return e.json(401, { ok: false, error: 'Autenticação necessária.' })
   }
 
+  const authId = auth.getString('id')
+  const authRole = auth.getString('role')
+  const isAdmin = authRole === 'admin'
+
   const body = e.requestInfo().body || {}
-  const amount = parseFloat(body.amount || '0')
+  let amount = parseFloat(body.amount || '0')
   const currency = (body.currency || 'brl').toString().toLowerCase()
-  const proAccountId = (body.proAccountId || '').toString().trim()
+  let proAccountId = (body.proAccountId || '').toString().trim()
   const description = (body.description || 'Serviço ProFreela').toString()
   const jobId = (body.jobId || '').toString().trim()
   const provider = $os.getenv('PAYMENT_PROVIDER') || ''
 
-  // Blindagem geral: rejeitar amount <= 0
-  if (!amount || amount <= 0) {
+  // Blindagem geral: rejeitar amount <= 0 (ou não numérico)
+  if (!amount || !isFinite(amount) || amount <= 0) {
     return e.json(400, { ok: false, error: 'Valor inválido.' })
   }
 
-  // Blindagem geral: quando provider é mercadopago, toda cobrança real precisa estar amarrada a um job
-  if (provider === 'mercadopago' && !jobId) {
-    return e.json(400, { ok: false, error: 'jobId é obrigatório para pagamentos Mercado Pago.' })
+  // --- VÍNCULO DO JOB (auditoria 28/12/2026) -------------------------------
+  // Quando jobId vem no corpo, o job tem de ser do próprio cliente, estar apto
+  // a receber pagamento, e o amount tem de ser o preço do job. Antes, qualquer
+  // conta logada marcava job de TERCEIRO como pago e autorizava qualquer valor
+  // (a captura usa job.price, então a autorização não cobria o serviço).
+  let linkedJob = null
+  if (jobId) {
+    try {
+      linkedJob = $app.findFirstRecordByData('jobs', 'id', jobId)
+    } catch (_) {
+      linkedJob = null
+    }
+    if (!linkedJob) {
+      return e.json(404, { ok: false, error: 'Serviço não encontrado.' })
+    }
+    if (!isAdmin && linkedJob.getString('customer_id') !== authId) {
+      return e.json(403, { ok: false, error: 'Este serviço não pertence a você.' })
+    }
+    const currentPaymentStatus = linkedJob.getString('payment_status')
+    if (
+      currentPaymentStatus === 'held' ||
+      currentPaymentStatus === 'released' ||
+      currentPaymentStatus === 'captured' ||
+      currentPaymentStatus === 'disputed'
+    ) {
+      return e.json(400, {
+        ok: false,
+        error: 'Este serviço já tem pagamento ativo (status: ' + currentPaymentStatus + ').',
+      })
+    }
+    const jobPrice = linkedJob.getFloat('price')
+    if (jobPrice > 0 && Math.abs(jobPrice - amount) > 0.01) {
+      return e.json(400, {
+        ok: false,
+        error: 'O valor autorizado não corresponde ao valor do serviço.',
+      })
+    }
+    amount = jobPrice > 0 ? jobPrice : amount
+  }
+
+  // Split por recebedor NÃO está implementado (conta única da plataforma).
+  // Aceitar proAccountId do corpo deixava o cliente escolher o destino do
+  // dinheiro no Stripe (transfer_data) — só admin pode informar.
+  if (proAccountId && !isAdmin) {
+    proAccountId = ''
+  }
+
+  // Sem jobId não há job para carimbar: o vínculo é o token do cartão desta
+  // sessão + o user_id em metadata. Sem token não há cobrança real.
+  if (provider === 'mercadopago' && !jobId && !body.paymentToken && !isAdmin) {
+    return e.json(400, { ok: false, error: 'Dados de pagamento incompletos.' })
   }
 
   // Helper inline para registrar auditoria em payment_events
@@ -168,6 +220,7 @@ routerAdd('POST', '/backend/v1/payments/create-split', (e) => {
         provider: 'stripe',
         amount: amount,
         capture_method: 'manual',
+        user_id: authId,
       })
     } else {
       logPaymentEvent(jobId, '', 'error', 'failed', {
@@ -192,7 +245,12 @@ routerAdd('POST', '/backend/v1/payments/create-split', (e) => {
     }
     if (jobId) {
       payload.external_reference = jobId
-      payload.metadata = { job_id: jobId }
+      payload.metadata = { job_id: jobId, user_id: authId }
+    } else {
+      // Pré-pagamento (o job ainda não existe): a referência é quem pagou, para
+      // o vínculo ser conferível quando a criação do job chegar.
+      payload.external_reference = authId
+      payload.metadata = { user_id: authId }
     }
     if (body.paymentToken) {
       payload.token = body.paymentToken
@@ -248,6 +306,7 @@ routerAdd('POST', '/backend/v1/payments/create-split', (e) => {
         payment_method_id: paymentMethodId || providerResponse.payment_method_id,
         status_detail: providerResponse.status_detail,
         capture: false,
+        user_id: authId,
       })
     } else {
       // Erro HTTP do Mercado Pago
@@ -285,28 +344,33 @@ routerAdd('POST', '/backend/v1/payments/create-split', (e) => {
       amount: amount,
       installments: installments,
       payment_method_id: paymentMethodId || 'credit_card',
+      user_id: authId,
     })
   }
 
   // Persist the pre-auth (authorized) state and audit data on the job (if a jobId was provided).
   if (jobId) {
-    let job = null
     try {
-      job = $app.findFirstRecordByData('jobs', 'id', jobId)
-    } catch (_) {}
-    if (job) {
-      job.set('payment_status', 'authorized')
-      job.set('payment_intent_id', intentId)
-      job.set('payment_authorized_at', nowIso)
-      if (paymentMethodId) {
-        job.set('payment_method', paymentMethodId)
-      } else if (providerResponse && providerResponse.payment_method_id) {
-        job.set('payment_method', String(providerResponse.payment_method_id))
+      const job = linkedJob || $app.findFirstRecordByData('jobs', 'id', jobId)
+      if (job) {
+        job.set('payment_status', 'authorized')
+        job.set('payment_intent_id', intentId)
+        job.set('payment_authorized_at', nowIso)
+        if (paymentMethodId) {
+          job.set('payment_method', paymentMethodId)
+        } else if (providerResponse && providerResponse.payment_method_id) {
+          job.set('payment_method', String(providerResponse.payment_method_id))
+        }
+        if (installments > 0) {
+          job.set('payment_installments', installments)
+        }
+        $app.save(job)
       }
-      if (installments > 0) {
-        job.set('payment_installments', installments)
-      }
-      $app.save(job)
+    } catch (err) {
+      // A autorização já existe na operadora: não devolver erro ao cliente por
+      // causa da gravação local (o checkout cria o job logo em seguida, com
+      // payment_status='authorized' e o mesmo payment_intent_id).
+      console.log('[create-split] erro ao gravar job:', err)
     }
   }
 
