@@ -98,7 +98,11 @@ onRecordCreateRequest((e) => {
   force('blocked_until', '')
 
   console.log(
-    '[users_create_guard] cadastro de ' + role + ' com ' + forced.length + ' campos de controle forçados',
+    '[users_create_guard] cadastro de ' +
+      role +
+      ' com ' +
+      forced.length +
+      ' campos de controle forçados',
   )
 
   e.next()
