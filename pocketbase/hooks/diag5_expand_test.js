@@ -1,20 +1,23 @@
 // TEMPORÁRIO — DIAG5: prova empírica da máscara de expand (Teste D do pacote 2).
-// Cron 1x (flag globalThis.DIAG5_RAN). Roda: cria usuário cliente + pro de
-// teste, cria job como cliente via HTTP (regra 0062), PATCH de aceite como pro
-// via HTTP (payload exato do front), lê o job como cliente com ?expand=pro_id,
-// customer_id e loga UMA linha compacta com as chaves do expand. Depois APAGA
-// os próprios registros de teste (autolimpeza) para deixar a base limpa.
+// Executa UMA VEZ no próprio carregamento do hook (o deploy dispara o teste e
+// as linhas DIAG5 aparecem no log de hooks imediatamente). Cron 1x mantido só
+// como fallback caso o load não consiga concluir (flag globalThis.DIAG5_RAN).
+// Roda: cria usuário cliente + pro de teste, cria job como cliente via HTTP
+// (regra 0062), PATCH de aceite como pro via HTTP (payload exato do front),
+// lê o job como cliente com ?expand=pro_id, customer_id e loga UMA linha
+// compacta com as chaves do expand. Depois APAGA os próprios registros de
+// teste (autolimpeza) para deixar a base limpa.
 // REMOVER ESTE ARQUIVO após ler o log.
 
-cronAdd('diag5_expand_once', '*/10 * * * *', () => {
-  if (globalThis.DIAG5_RAN && !$os.getenv('DIAG5_FORCE')) return
+const diag5Run = function () {
+  if (globalThis.DIAG5_RAN && !$os.getenv('DIAG5_FORCE')) return false
   globalThis.DIAG5_RAN = true
-  console.log('DIAG5 execução iniciada (cron disparado)')
+  console.log('DIAG5 execução iniciada')
 
   const base = ($os.getenv('PB_INSTANCE_URL') || '').replace(/\/+$/, '')
   if (!base) {
     console.log('DIAG5 ERRO: PB_INSTANCE_URL ausente')
-    return
+    return false
   }
 
   const stamp = Date.now()
@@ -95,11 +98,11 @@ cronAdd('diag5_expand_once', '*/10 * * * *', () => {
     const proToken = authPro.json && authPro.json.token ? authPro.json.token : ''
     if (!clientToken || !proToken) {
       console.log('DIAG5 ERRO: token vazio client=' + !!clientToken + ' pro=' + !!proToken)
-      return
+      return false
     }
 
     // --- job como cliente via HTTP (createRule 0062: customer_id = próprio) ---
-    const scheduledAt = new Date(Date.now() + 48 * 3600000).toISOString().replace('Z', 'Z')
+    const scheduledAt = new Date(Date.now() + 48 * 3600000).toISOString()
     const createRes = $http.send({
       url: base + '/api/collections/jobs/records',
       method: 'POST',
@@ -119,12 +122,12 @@ cronAdd('diag5_expand_once', '*/10 * * * *', () => {
     })
     if (createRes.statusCode >= 300) {
       console.log('DIAG5 ERRO: POST job ' + createRes.statusCode)
-      return
+      return false
     }
     const jobId = createRes.json && createRes.json.id ? createRes.json.id : ''
     if (!jobId) {
       console.log('DIAG5 ERRO: job sem id')
-      return
+      return false
     }
 
     // --- PATCH de aceite como pro (payload exato do front) ---
@@ -152,7 +155,7 @@ cronAdd('diag5_expand_once', '*/10 * * * *', () => {
       const exp = getRes.json.expand
       const probe = function (rel) {
         const r = exp[rel]
-        if (!r) return 'DIAG5 ' + rel + ': AUSENTE no expand'
+        if (!r) return 'DIAG5 expand ' + rel + ': AUSENTE no expand'
         const keys = Object.keys(r).sort().join(',')
         const has = function (f) {
           const v = r[f]
@@ -221,8 +224,8 @@ cronAdd('diag5_expand_once', '*/10 * * * *', () => {
       }
     }
   } catch (_) {}
-  // 3. chats/messages de teste (messages são deletadas pelo delete do job via regra)
-  if (clientUser && proUser) {
+  // 3. chats de teste
+  if (clientUser) {
     try {
       const chats = $app.findRecordsByFilter(
         'chats',
@@ -251,4 +254,23 @@ cronAdd('diag5_expand_once', '*/10 * * * *', () => {
   } catch (_) {}
 
   console.log('DIAG5 fim da execução (registros de teste apagados)')
-})
+  return true
+}
+
+// --- execução 1x no carregamento do hook ---
+try {
+  const ok = diag5Run()
+  if (!ok) {
+    // falhou no load (ex.: HTTP ainda não escuta): libera o cron para tentar de novo
+    globalThis.DIAG5_RAN = false
+    console.log('DIAG5 load não concluiu — cron diag5_expand_once tentará novamente')
+  } else {
+    console.log('DIAG5 execução no load do hook concluída')
+  }
+} catch (e) {
+  globalThis.DIAG5_RAN = false
+  console.log('DIAG5 ERRO no load: ' + e)
+}
+
+// --- fallback: cron 1x (só faz algo se o load não concluiu) ---
+cronAdd('diag5_expand_once', '*/10 * * * *', diag5Run)
