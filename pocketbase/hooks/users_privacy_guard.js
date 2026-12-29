@@ -17,7 +17,8 @@
 //   - `onRecordViewRequest`  -> leitura de um registro.
 //   Só escapa da máscara quem é admin/superusuário ou o DONO do registro
 //   (Configurações do pro). Terceiro recebe vazio em cpf, latitude, longitude
-//   e email; telefone só com vínculo de job. `name`, `avatar` e `rating_*`
+//   e email; telefone só com vínculo de job; penalty_balance e blocked_until
+//   (pacote 3, 29/12/2026) só para o dono/admin. `name`, `avatar` e `rating_*`
 //   nunca são tocados — é o que o cliente vê no histórico e na busca.
 //
 // ESCOPO CONHECIDO (medido, não é bug): o `expand` de uma relação
@@ -97,6 +98,8 @@ onRecordsListRequest((e) => {
       wipe(rec, 'email', '')
       wipe(rec, 'emailVisibility', false)
       wipe(rec, 'phone', '')
+      wipe(rec, 'penalty_balance', 0)
+      wipe(rec, 'blocked_until', '')
     }
   } catch (err) {
     try {
@@ -182,6 +185,8 @@ onRecordViewRequest((e) => {
     wipe('longitude', 0)
     wipe('email', '')
     wipe('emailVisibility', false)
+    wipe('penalty_balance', 0)
+    wipe('blocked_until', '')
 
     // Telefone só para quem tem vínculo de job com o profissional.
     let keepPhone = false

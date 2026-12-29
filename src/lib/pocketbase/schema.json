@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T21:11:12.962Z",
+  "generatedAt": "2026-12-29T22:26:58.307Z",
   "collections": [
     {
       "name": "users",
@@ -184,7 +184,7 @@
         "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || customer_id = @request.auth.id || pro_id = @request.auth.id || (status = 'pending' && pro_id = '' && @request.auth.role = 'pro' && @request.auth.status != 'blocked' && @request.auth.status != 'deleted'))",
         "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || customer_id = @request.auth.id || pro_id = @request.auth.id || (status = 'pending' && pro_id = '' && @request.auth.role = 'pro' && @request.auth.status != 'blocked' && @request.auth.status != 'deleted'))",
         "create": "@request.auth.id != '' && @request.body.customer_id = @request.auth.id && (@request.body.pro_id = '' || @request.body.pro_id = @request.auth.id)",
-        "update": "@request.auth.id != ''",
+        "update": "@request.auth.role = 'admin' || customer_id = @request.auth.id || pro_id = @request.auth.id || (status = 'pending' && pro_id = '' && @request.auth.role = 'pro')",
         "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
@@ -690,7 +690,7 @@
       "apiRules": {
         "list": "@request.auth.id = user_id",
         "view": "@request.auth.id = user_id",
-        "create": "@request.auth.id != ''",
+        "create": "user_id = @request.auth.id || @request.auth.role = 'admin'",
         "update": "@request.auth.id = user_id",
         "delete": "@request.auth.id = user_id"
       },
@@ -755,10 +755,10 @@
       "name": "chats",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != ''",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || participant_ids ?= @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || participant_ids ?= @request.auth.id)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.body.participant_ids ?= @request.auth.id)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || participant_ids ?= @request.auth.id)",
         "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
@@ -1325,7 +1325,7 @@
       "apiRules": {
         "list": "@request.auth.id != '' && (job_id.customer_id = @request.auth.id || job_id.pro_id = @request.auth.id || @request.auth.role = 'admin')",
         "view": "@request.auth.id != '' && (job_id.customer_id = @request.auth.id || job_id.pro_id = @request.auth.id || @request.auth.role = 'admin')",
-        "create": "@request.auth.id != ''",
+        "create": "@request.auth.id != '' && (job_id.customer_id = @request.auth.id || job_id.pro_id = @request.auth.id || @request.auth.role = 'admin')",
         "update": "@request.auth.role = 'admin'",
         "delete": "@request.auth.role = 'admin'"
       },
