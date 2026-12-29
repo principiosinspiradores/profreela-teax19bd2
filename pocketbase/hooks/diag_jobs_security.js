@@ -6,8 +6,9 @@
 // REMOVER o arquivo inteiro na etapa de limpeza seguinte.
 
 cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
-  if (globalThis.DIAG_JOBS_SEC_RAN === true) return
-  globalThis.DIAG_JOBS_SEC_RAN = true
+  if (globalThis.DIAG_JOBS_SEC_RAN === 'run4') return
+  globalThis.DIAG_JOBS_SEC_RAN = 'run4'
+  if (globalThis.DIAG_FORCE_RERUN !== true) return
 
   // -- helpers -----------------------------------------------------------------
 
@@ -193,6 +194,29 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
 
   // -- testes A–F (HTTP real) ---------------------------------------------------
 
+  // service_id real (obrigatório pela coleção jobs): usa um serviço existente,
+  // ou cria um de teste se a coleção estiver vazia.
+  let serviceId = ''
+  try {
+    const svc = $app.findRecordsByFilter('services', '', '', 1, 0)
+    if (svc.length > 0) {
+      serviceId = svc[0].id
+    } else {
+      const svcCol = $app.findCollectionByNameOrId('services')
+      const svcRec = new Record(svcCol)
+      svcRec.set('name', 'DIAG svc')
+      svcRec.set('base_price', 100)
+      svcRec.set('description', 'DIAG temp')
+      svcRec.set('icon', 'wrench')
+      $app.save(svcRec)
+      serviceId = svcRec.id
+      globalThis.DIAG_SVC_ID = serviceId
+    }
+  } catch (errSvc) {
+    fail('SETUP', 'resolver service_id', errSvc)
+  }
+  log('SETUP', 'service_id', serviceId ? 200 : 0, serviceId)
+
   let jobId = ''
   try {
     // A) Login do cliente → 200; POST jobs com customer_id=próprio, sem pro_id → 200
@@ -201,10 +225,13 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
     if (loginC.ok) {
       const create = http('POST', '/api/collections/jobs/records', loginC.token, {
         customer_id: loginC.id,
-        service_id: null,
+        service_id: serviceId,
+        price: 100,
+        address: 'DIAG A',
         title: 'DIAG A',
         description: 'Job de diagnóstico A',
         status: 'pending',
+        scheduled_at: new Date(Date.now() + 3600_000).toISOString().replace(/\.\d+Z$/, '.000Z'),
       })
       log(
         'A',
@@ -224,6 +251,9 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
       const forged1 = http('POST', '/api/collections/jobs/records', loginP.token, {
         customer_id: loginC.id,
         pro_id: victimUser.id,
+        service_id: serviceId,
+        price: 100,
+        address: 'DIAG B1',
         title: 'DIAG B1',
         description: 'Forjar vínculo: customer real, pro vítima',
         status: 'pending',
@@ -238,6 +268,9 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
       const forged2 = http('POST', '/api/collections/jobs/records', loginP.token, {
         customer_id: loginP.id,
         pro_id: victimUser.id,
+        service_id: serviceId,
+        price: 100,
+        address: 'DIAG B2',
         title: 'DIAG B2',
         description: 'Forjar vínculo: customer=próprio pro, pro vítima',
         status: 'pending',
@@ -255,6 +288,9 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
     // C) POST jobs sem token → 401/403
     const anon = http('POST', '/api/collections/jobs/records', '', {
       customer_id: 'qualquer',
+      service_id: serviceId,
+      price: 100,
+      address: 'DIAG C',
       title: 'DIAG C',
       description: 'POST anônimo',
       status: 'pending',
@@ -370,7 +406,7 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
         const readF = http(
           'GET',
           '/api/collections/jobs/records/' + jobId + '?expand=pro_id',
-          '',
+          loginC.token,
           null,
         )
         let proId = ''
@@ -393,7 +429,7 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
 
   // -- cleanup: apagar registros de teste ----------------------------------------
 
-  let deleted = { users: 0, jobs: 0 }
+  let deleted = { users: 0, jobs: 0, services: 0 }
   try {
     deleted.jobs += deleteJobsOfUser(clientUser.id)
     deleted.jobs += deleteJobsOfUser(proUser.id)
@@ -401,6 +437,12 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
     if (deleteUser(clientEmail)) deleted.users++
     if (deleteUser(proEmail)) deleted.users++
     if (deleteUser(victimEmail)) deleted.users++
+    if (globalThis.DIAG_SVC_ID) {
+      try {
+        $app.delete($app.findRecordById('services', globalThis.DIAG_SVC_ID))
+        deleted.services++
+      } catch (_) {}
+    }
     log('CLEANUP', 'registros de teste apagados', 200, JSON.stringify(deleted))
   } catch (err) {
     fail('CLEANUP', 'apagar registros de teste', err)
