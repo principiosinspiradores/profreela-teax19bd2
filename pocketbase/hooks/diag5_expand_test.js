@@ -7,8 +7,9 @@
 // REMOVER ESTE ARQUIVO após ler o log.
 
 cronAdd('diag5_expand_once', '*/10 * * * *', () => {
-  if (globalThis.DIAG5_RAN) return
+  if (globalThis.DIAG5_RAN && !$os.getenv('DIAG5_FORCE')) return
   globalThis.DIAG5_RAN = true
+  console.log('DIAG5 execução iniciada (cron disparado)')
 
   const base = ($os.getenv('PB_INSTANCE_URL') || '').replace(/\/+$/, '')
   if (!base) {
