@@ -17,6 +17,13 @@
 // NÃO QUEBRA: cliente dono, pro atribuído e admin continuam vendo tudo; nenhum
 // outro estado de job é tocado.
 //
+// CORREÇÃO do TypeError: NESTA VERSÃO do PocketBase, `e.requestInfo` é
+// PROPRIEDADE (objeto com .auth), não método — chamá-lo como `e.requestInfo()`
+// lança "TypeError: Not a function: [object Object]" e derruba o mascaramento
+// para o caminho de falha fechada em TODA serialização de job pendente sem pro
+// (o mesmo acesso errado que derrubou a 1ª versão do users_privacy_guard; ver
+// jobs_expand_privacy.js).
+//
 // Hook type: onRecordEnrich em `jobs`.
 
 onRecordEnrich((e) => {
@@ -26,7 +33,8 @@ onRecordEnrich((e) => {
     if (rec.getString('status') !== 'pending') return e.next()
     if (rec.getString('pro_id')) return e.next()
 
-    const auth = e.requestInfo ? e.requestInfo().auth || null : null
+    const info = e.requestInfo
+    const auth = info && info.auth ? info.auth : null
     if (!auth) return e.next()
     if (auth.getString && auth.getString('role') === 'admin') return e.next()
     if (rec.getString('customer_id') === auth.getString('id')) return e.next()

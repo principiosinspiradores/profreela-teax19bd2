@@ -6,9 +6,9 @@
 // REMOVER o arquivo inteiro na etapa de limpeza seguinte.
 
 cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
-  if (globalThis.DIAG_JOBS_SEC_RAN === 'run4') return
-  globalThis.DIAG_JOBS_SEC_RAN = 'run4'
-  if (globalThis.DIAG_FORCE_RERUN !== true) return
+  if (globalThis.DIAG_JOBS_SEC_RAN === 'run5') return
+  globalThis.DIAG_JOBS_SEC_RAN = 'run5'
+  if ($os.getenv('DIAG2_FORCE') !== 'true') return
 
   // -- helpers -----------------------------------------------------------------
 
@@ -437,6 +437,13 @@ cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
     if (deleteUser(clientEmail)) deleted.users++
     if (deleteUser(proEmail)) deleted.users++
     if (deleteUser(victimEmail)) deleted.users++
+    // Resquícios da run anterior (run4): usuários DIAG que sobraram.
+    deleted.jobs += deleteJobsOfUser('w5935wzph6nn5mi')
+    deleted.jobs += deleteJobsOfUser('inm3qjjv7db92ml')
+    deleted.jobs += deleteJobsOfUser('q20ogpbtxuqjuzf')
+    if (deleteUser('diag1798561197@exemplo.teste')) deleted.users++
+    if (deleteUser('diagpro1798565040057@diag-test.invalid')) deleted.users++
+    if (deleteUser('diagvictim1798565040057@diag-test.invalid')) deleted.users++
     if (globalThis.DIAG_SVC_ID) {
       try {
         $app.delete($app.findRecordById('services', globalThis.DIAG_SVC_ID))
