@@ -6,9 +6,12 @@
 // REMOVER o arquivo inteiro na etapa de limpeza seguinte.
 
 cronAdd('diag_jobs_security_once', '*/1 * * * *', () => {
-  if (globalThis.DIAG_JOBS_SEC_RAN === 'run5') return
-  globalThis.DIAG_JOBS_SEC_RAN = 'run5'
-  if ($os.getenv('DIAG2_FORCE') !== 'true') return
+  if (globalThis.DIAG_JOBS_SEC_RAN === 'run6') return
+  globalThis.DIAG_JOBS_SEC_RAN = 'run6'
+  if ($os.getenv('DIAG2_FORCE') !== 'true') {
+    console.log('DIAG_TEST [BOOT] DIAG2_FORCE ausente — cron inativo')
+    return
+  }
 
   // -- helpers -----------------------------------------------------------------
 
